@@ -1,4 +1,3 @@
-#define NOMINMAX
 #include <windows.h>
 #include <windowsx.h>
 #include <commctrl.h>
@@ -19,17 +18,24 @@ using Gdiplus::Pen;
 using Gdiplus::Rect;
 using Gdiplus::SolidBrush;
 
+// допустимые диапазоны в пикселях (шаг 0.1)
+static constexpr float MIN_SIZE = 0.5f, MAX_SIZE = 200.0f;
+static constexpr float MIN_TH = 0.1f, MAX_TH = 20.0f;
+static constexpr float MIN_GAP = 0.0f, MAX_GAP = 100.0f;
+static constexpr float MIN_OT = 0.1f, MAX_OT = 20.0f;
+static constexpr float MIN_OFF = -2000.0f, MAX_OFF = 2000.0f;
+
 struct Settings {
-    int preset = 1; // 0 точка, 1 крест, 2 точка+перекрестие, 3 круг, 4 круг+точка, 5 Т
+    int preset = 0; // 0 точка, 1 крест, 2 точка+перекрестие, 3 круг, 4 круг+точка, 5 Т
     Color color{255, 0, 255, 0};
-    int size = 24;
-    int thickness = 2;
-    int gap = 4;
+    float size = 1.0f;      // px
+    float thickness = 1.0f; // px
+    float gap = 1.0f;       // px
     int opacity = 100;
-    bool outline = false;
-    int othickness = 1;
+    bool outline = true;
+    float othickness = 1.0f; // px
     Color ocolor{255, 0, 0, 0};
-    int offX = 0, offY = 0;
+    float offX = 0.0f, offY = 0.0f; // px
     std::wstring pngPath;
 };
 
@@ -52,13 +58,21 @@ enum {
     ID_COLOR = 110, ID_QC0 = 120, ID_QC7 = 127,
     ID_TB_SIZE = 130, ID_ED_SIZE = 131, ID_TB_TH = 132, ID_ED_TH = 133,
     ID_TB_GAP = 134, ID_ED_GAP = 135, ID_TB_OP = 136, ID_ED_OP = 137,
-    ID_CHK_OUT = 140, ID_TB_OT = 141, ID_OC_OUT = 142,
+    ID_CHK_OUT = 140, ID_TB_OT = 141, ID_OC_OUT = 142, ID_ED_OT = 143,
     ID_ED_X = 150, ID_XM = 151, ID_XP = 152, ID_ED_Y = 153, ID_YM = 154, ID_YP = 155,
     ID_PNG = 160, ID_RESET = 161, ID_EXIT = 162,
     IDT_SAVE = 1, IDT_TOPMOST = 2,
     WM_TRAY = WM_APP + 1
 };
 enum { HK_CROSS = 1, HK_PANEL, HK_CENTER };
+
+// слайдеры хранят десятые доли пикселя (int), поля ввода показывают px
+static int PxToTb(float px) { return (int)(px * 10.0f + 0.5f); }
+static void SetEditFloat(int id, float v) {
+    wchar_t s[32];
+    swprintf_s(s, L"%.1f", v);
+    SetDlgItemTextW(gPanel, id, s);
+}
 
 // ---------- INI ----------
 static void BuildIniPath() {
@@ -76,9 +90,11 @@ static void SaveSettingsNow() {
     };
     auto wi = [&](const wchar_t* k, int v) { w(k, std::to_wstring(v)); };
     wchar_t s[64];
-    wi(L"preset", g.preset); wi(L"size", g.size); wi(L"thickness", g.thickness);
-    wi(L"gap", g.gap); wi(L"opacity", g.opacity); wi(L"outline", g.outline ? 1 : 0);
-    wi(L"othickness", g.othickness); wi(L"offx", g.offX); wi(L"offy", g.offY);
+    auto wf = [&](const wchar_t* k, float v) { swprintf_s(s, L"%.2f", v); w(k, s); };
+    wi(L"preset", g.preset);
+    wf(L"size", g.size); wf(L"thickness", g.thickness);
+    wf(L"gap", g.gap); wi(L"opacity", g.opacity); wi(L"outline", g.outline ? 1 : 0);
+    wf(L"othickness", g.othickness); wf(L"offx", g.offX); wf(L"offy", g.offY);
     swprintf_s(s, L"%d,%d,%d", (int)g.color.GetR(), (int)g.color.GetG(), (int)g.color.GetB());
     w(L"color", s);
     swprintf_s(s, L"%d,%d,%d", (int)g.ocolor.GetR(), (int)g.ocolor.GetG(), (int)g.ocolor.GetB());
@@ -90,15 +106,21 @@ static void LoadSettings() {
     auto gi = [&](const wchar_t* k, int d) {
         return (int)GetPrivateProfileIntW(L"crosshair", k, d, gIniPath.c_str());
     };
-    g.preset = std::clamp(gi(L"preset", 1), 0, 5);
-    g.size = std::clamp(gi(L"size", 24), 4, 200);
-    g.thickness = std::clamp(gi(L"thickness", 2), 1, 20);
-    g.gap = std::clamp(gi(L"gap", 4), 0, 100);
-    g.opacity = std::clamp(gi(L"opacity", 100), 10, 100);
-    g.outline = gi(L"outline", 0) != 0;
-    g.othickness = std::clamp(gi(L"othickness", 1), 1, 5);
-    g.offX = std::clamp(gi(L"offx", 0), -2000, 2000);
-    g.offY = std::clamp(gi(L"offy", 0), -2000, 2000);
+    g.preset = std::clamp(gi(L"preset", 0), 0, 5);
+    auto gf = [&](const wchar_t* k, float d) {
+        wchar_t s[64] = {};
+        GetPrivateProfileStringW(L"crosshair", k, L"", s, 64, gIniPath.c_str());
+        if (!s[0]) return d;
+        return (float)wcstod(s, nullptr);
+    };
+    g.size = std::clamp(gf(L"size", 1.0f), MIN_SIZE, MAX_SIZE);
+    g.thickness = std::clamp(gf(L"thickness", 1.0f), MIN_TH, MAX_TH);
+    g.gap = std::clamp(gf(L"gap", 1.0f), MIN_GAP, MAX_GAP);
+    g.opacity = std::clamp(gi(L"opacity", 100), 0, 100);
+    g.outline = gi(L"outline", 1) != 0;
+    g.othickness = std::clamp(gf(L"othickness", 1.0f), MIN_OT, MAX_OT);
+    g.offX = std::clamp(gf(L"offx", 0.0f), MIN_OFF, MAX_OFF);
+    g.offY = std::clamp(gf(L"offy", 0.0f), MIN_OFF, MAX_OFF);
     auto gc = [&](const wchar_t* k, Color def) {
         wchar_t s[64] = {};
         GetPrivateProfileStringW(L"crosshair", k, L"", s, 64, gIniPath.c_str());
@@ -126,20 +148,21 @@ static bool LoadPng(const std::wstring& path) {
     return true;
 }
 
-// ---------- отрисовка оверлея ----------
-static void DrawShape(Graphics& gr, Color c, int penW, int cx, int cy) {
-    Pen p(c, (Gdiplus::REAL)penW);
-    int gap = g.gap, size = g.size;
-    auto line = [&](int x1, int y1, int x2, int y2) {
+// ---------- отрисовка crosshair ----------
+// все координаты — float, шаг 0.1 px; рисуем со сглаживанием в пространстве SSx
+static void DrawShape(Graphics& gr, Color c, float penW, float cx, float cy) {
+    Pen p(c, penW);
+    float gap = g.gap, size = g.size;
+    auto line = [&](float x1, float y1, float x2, float y2) {
         gr.DrawLine(&p, cx + x1, cy + y1, cx + x2, cy + y2);
     };
     auto dot = [&]() {
-        int d = std::max(penW, 2);
+        float d = std::max(penW, 2.0f);
         gr.DrawEllipse(&p, cx - d / 2, cy - d / 2, d, d);
     };
     switch (g.preset) {
     case 0: {
-        int d = std::max(g.size + penW - g.thickness, 2);
+        float d = std::max(g.size + penW - g.thickness, 2.0f);
         SolidBrush br(c);
         gr.FillEllipse(&br, cx - d / 2, cy - d / 2, d, d);
         break;
@@ -154,12 +177,12 @@ static void DrawShape(Graphics& gr, Color c, int penW, int cx, int cy) {
         line(-gap, 0, -gap - size / 2, 0); line(gap, 0, gap + size / 2, 0);
         break;
     case 3: {
-        int r = std::max(size / 2, 1);
+        float r = std::max(size / 2, 0.5f);
         gr.DrawEllipse(&p, cx - r, cy - r, 2 * r, 2 * r);
         break;
     }
     case 4: {
-        int r = std::max(size / 2, 1);
+        float r = std::max(size / 2, 0.5f);
         gr.DrawEllipse(&p, cx - r, cy - r, 2 * r, 2 * r);
         dot();
         break;
@@ -174,41 +197,50 @@ static void DrawShape(Graphics& gr, Color c, int penW, int cx, int cy) {
 static void ComputeExtent(int& w, int& h) {
     if (gPng) {
         int pw = gPng->GetWidth(), ph = gPng->GetHeight();
-        if (pw < 1 || ph < 1) { w = h = g.size + 4; return; }
-        double sc = std::min((double)g.size / pw, (double)g.size / ph);
-        w = (int)(pw * sc) + 4;
-        h = (int)(ph * sc) + 4;
+        if (pw < 1 || ph < 1) { w = h = (int)ceilf(g.size) + 4; return; }
+        float sc = std::min(g.size / pw, g.size / ph);
+        w = (int)ceilf(pw * sc) + 4;
+        h = (int)ceilf(ph * sc) + 4;
         return;
     }
-    int radius = 4;
+    float radius = 4.0f;
     switch (g.preset) {
-    case 0: radius = std::max(g.size / 2, 1); break;
+    case 0: radius = std::max(g.size / 2, 0.5f); break;
     case 1: case 5: radius = g.gap + g.size; break;
     case 2: radius = g.gap + g.size / 2; break;
-    case 3: case 4: radius = std::max(g.size / 2, 1); break;
+    case 3: case 4: radius = std::max(g.size / 2, 0.5f); break;
     }
     radius += g.outline ? 2 * g.othickness : 0;
-    w = h = 2 * radius + 4;
+    w = h = (int)ceilf(2 * radius) + 4;
 }
 
 static void RenderOverlay() {
     if (!gOv || !gVisible) return;
     int w, h;
     ComputeExtent(w, h);
-    Bitmap bmp(w, h, PixelFormat32bppPARGB);
-    Graphics gr(&bmp);
+    // суперсэмплинг: рисуем в SSx разрешении и ужимаем bicubic — дробные
+    // (0.1 px) размеры/смещения выглядят плавно, без "ступенек" и мерцания
+    constexpr int SS = 4;
+    Bitmap ss(w * SS, h * SS, PixelFormat32bppPARGB);
+    Graphics gr(&ss);
     gr.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
+    gr.ScaleTransform((Gdiplus::REAL)SS, (Gdiplus::REAL)SS);
     int a = g.opacity * 255 / 100;
-    int cx = w / 2, cy = h / 2;
+    // дробная часть смещения "запекается" внутрь bitmap — окно
+    // позиционируется только по целым пикселям
+    int ix = (int)floorf(g.offX), iy = (int)floorf(g.offY);
+    float fx = g.offX - ix, fy = g.offY - iy;
+    float cx = w / 2.0f + fx, cy = h / 2.0f + fy;
     if (gPng) {
         int pw = gPng->GetWidth(), ph = gPng->GetHeight();
-        double sc = std::min((double)g.size / pw, (double)g.size / ph);
-        int dw = (int)(pw * sc), dh = (int)(ph * sc);
+        float sc = std::min(g.size / pw, g.size / ph);
+        float dw = pw * sc, dh = ph * sc;
         ColorMatrix cm{};
         cm.m[3][3] = (Gdiplus::REAL)a / 255.0f;
         ImageAttributes ia;
         ia.SetColorMatrix(&cm);
-        gr.DrawImage(gPng, Rect(cx - dw / 2, cy - dh / 2, dw, dh), 0, 0, pw, ph,
+        gr.DrawImage(gPng, Gdiplus::RectF(cx - dw / 2, cy - dh / 2, dw, dh),
+                     0, 0, (Gdiplus::REAL)pw, (Gdiplus::REAL)ph,
                      Gdiplus::UnitPixel, &ia);
     } else {
         Color c((BYTE)a, g.color.GetR(), g.color.GetG(), g.color.GetB());
@@ -219,14 +251,19 @@ static void RenderOverlay() {
         DrawShape(gr, c, g.thickness, cx, cy);
     }
     gr.Flush();
+    Bitmap bmp(w, h, PixelFormat32bppPARGB);
+    Graphics gf(&bmp);
+    gf.SetInterpolationMode(Gdiplus::InterpolationModeHighQualityBicubic);
+    gf.DrawImage(&ss, Rect(0, 0, w, h), 0, 0, w * SS, h * SS, Gdiplus::UnitPixel);
+    gf.Flush();
     HBITMAP hb = nullptr;
     bmp.GetHBITMAP(Color(0, 0, 0, 0), &hb);
     HDC sdc = GetDC(nullptr);
     HDC mdc = CreateCompatibleDC(sdc);
     HBITMAP old = (HBITMAP)SelectObject(mdc, hb);
-    RECT wa;
-    SystemParametersInfoW(SPI_GETWORKAREA, 0, &wa, 0);
-    POINT pt{ (wa.left + wa.right) / 2 + g.offX - w / 2, (wa.top + wa.bottom) / 2 + g.offY - h / 2 };
+    int screenW = GetSystemMetrics(SM_CXSCREEN);
+    int screenH = GetSystemMetrics(SM_CYSCREEN);
+    POINT pt{ screenW / 2 + ix - w / 2, screenH / 2 + iy - h / 2 };
     SIZE sz{ w, h };
     POINT src{ 0, 0 };
     BLENDFUNCTION bf{ AC_SRC_OVER, 0, 255, AC_SRC_ALPHA };
@@ -258,10 +295,10 @@ static void TogglePanel() {
 }
 
 static void ResetSettings() {
-    g.preset = 1;
+    g.preset = 0;
     g.color = Color(255, 0, 255, 0);
-    g.size = 24; g.thickness = 2; g.gap = 4; g.opacity = 100;
-    g.outline = false; g.othickness = 1; g.ocolor = Color(255, 0, 0, 0);
+    g.size = 1.0f; g.thickness = 1.0f; g.gap = 1.0f; g.opacity = 100;
+    g.outline = true; g.othickness = 1.0f; g.ocolor = Color(255, 0, 0, 0);
     g.offX = 0; g.offY = 0; g.pngPath.clear();
     delete gPng; gPng = nullptr;
 }
@@ -287,23 +324,26 @@ static void BuildPanel() {
     for (int i = 0; i < 8; i++)
         Mk(L"BUTTON", L"", BS_OWNERDRAW, 112 + i * 25, 101, 22, 22, ID_QC0 + i);
 
+    // слайдеры работают в десятых долях пикселя: 5..2000 = 0.5..200.0 px
     struct Row { const wchar_t* label; int idTb, idEd, mn, mx; };
-    Row rows[4] = {{L"Размер (px):", ID_TB_SIZE, ID_ED_SIZE, 4, 200},
-                   {L"Толщина линий (px):", ID_TB_TH, ID_ED_TH, 1, 20},
-                   {L"Зазор креста (px):", ID_TB_GAP, ID_ED_GAP, 0, 100},
-                   {L"Непрозрачность (%):", ID_TB_OP, ID_ED_OP, 10, 100}};
+    Row rows[4] = {{L"Размер (px, шаг 0.1):", ID_TB_SIZE, ID_ED_SIZE, 5, 2000},
+                   {L"Толщина линий (px, шаг 0.1):", ID_TB_TH, ID_ED_TH, 1, 200},
+                   {L"Зазор креста (px, шаг 0.1):", ID_TB_GAP, ID_ED_GAP, 0, 1000},
+                   {L"Непрозрачность (%):", ID_TB_OP, ID_ED_OP, 0, 100}};
     for (int i = 0; i < 4; i++) {
         int y = 134 + i * 46;
-        Mk(L"STATIC", rows[i].label, 0, 15, y, 200, 16, 0);
+        Mk(L"STATIC", rows[i].label, 0, 15, y, 220, 16, 0);
         HWND tb = Mk(TRACKBAR_CLASSW, L"", 0, 10, y + 16, 210, 24, rows[i].idTb);
         SendMessageW(tb, TBM_SETRANGE, TRUE, MAKELONG(rows[i].mn, rows[i].mx));
-        Mk(L"EDIT", L"", WS_BORDER | ES_NUMBER | ES_AUTOHSCROLL, 230, y + 18, 70, 20, rows[i].idEd);
+        // ES_NUMBER убран: он запрещает ввод '.' — дробные значения не набрать
+        Mk(L"EDIT", L"", WS_BORDER | ES_AUTOHSCROLL, 230, y + 18, 70, 20, rows[i].idEd);
     }
     int y = 134 + 4 * 46; // 318
     Mk(L"BUTTON", L"Включить обводку", BS_AUTOCHECKBOX | WS_TABSTOP, 15, y, 130, 20, ID_CHK_OUT);
-    HWND tb = Mk(TRACKBAR_CLASSW, L"", 0, 150, y - 2, 110, 24, ID_TB_OT);
-    SendMessageW(tb, TBM_SETRANGE, TRUE, MAKELONG(1, 5));
-    Mk(L"BUTTON", L"Цвет…", 0, 268, y - 2, 50, 24, ID_OC_OUT);
+    HWND tb = Mk(TRACKBAR_CLASSW, L"", 0, 150, y - 2, 76, 24, ID_TB_OT);
+    SendMessageW(tb, TBM_SETRANGE, TRUE, MAKELONG(1, 200));
+    Mk(L"EDIT", L"", WS_BORDER | ES_AUTOHSCROLL, 230, y, 56, 20, ID_ED_OT);
+    Mk(L"BUTTON", L"Цвет…", 0, 292, y - 2, 48, 24, ID_OC_OUT);
 
     int y2 = y + 34; // 352
     Mk(L"STATIC", L"Смещение X:", 0, 15, y2 + 2, 90, 16, 0);
@@ -324,17 +364,18 @@ static void BuildPanel() {
 static void SyncControls() {
     if (!gPanel) return;
     CheckRadioButton(gPanel, ID_PRESET0, ID_PRESET5, ID_PRESET0 + g.preset);
-    SendDlgItemMessageW(gPanel, ID_TB_SIZE, TBM_SETPOS, TRUE, g.size);
-    SendDlgItemMessageW(gPanel, ID_TB_TH, TBM_SETPOS, TRUE, g.thickness);
-    SendDlgItemMessageW(gPanel, ID_TB_GAP, TBM_SETPOS, TRUE, g.gap);
+    SendDlgItemMessageW(gPanel, ID_TB_SIZE, TBM_SETPOS, TRUE, PxToTb(g.size));
+    SendDlgItemMessageW(gPanel, ID_TB_TH, TBM_SETPOS, TRUE, PxToTb(g.thickness));
+    SendDlgItemMessageW(gPanel, ID_TB_GAP, TBM_SETPOS, TRUE, PxToTb(g.gap));
     SendDlgItemMessageW(gPanel, ID_TB_OP, TBM_SETPOS, TRUE, g.opacity);
-    SendDlgItemMessageW(gPanel, ID_TB_OT, TBM_SETPOS, TRUE, g.othickness);
-    SetDlgItemInt(gPanel, ID_ED_SIZE, g.size, TRUE);
-    SetDlgItemInt(gPanel, ID_ED_TH, g.thickness, TRUE);
-    SetDlgItemInt(gPanel, ID_ED_GAP, g.gap, TRUE);
+    SendDlgItemMessageW(gPanel, ID_TB_OT, TBM_SETPOS, TRUE, PxToTb(g.othickness));
+    SetEditFloat(ID_ED_OT, g.othickness);
+    SetEditFloat(ID_ED_SIZE, g.size);
+    SetEditFloat(ID_ED_TH, g.thickness);
+    SetEditFloat(ID_ED_GAP, g.gap);
     SetDlgItemInt(gPanel, ID_ED_OP, g.opacity, TRUE);
-    SetDlgItemInt(gPanel, ID_ED_X, g.offX, TRUE);
-    SetDlgItemInt(gPanel, ID_ED_Y, g.offY, TRUE);
+    SetEditFloat(ID_ED_X, g.offX);
+    SetEditFloat(ID_ED_Y, g.offY);
     Button_SetCheck(GetDlgItem(gPanel, ID_CHK_OUT), g.outline ? BST_CHECKED : BST_UNCHECKED);
 }
 
@@ -356,22 +397,48 @@ static void PickColor(bool outline) {
 static void ParseEdit(int id) {
     wchar_t buf[32];
     if (!GetDlgItemTextW(gPanel, id, buf, 32)) return;
-    int v = _wtoi(buf), out = 0;
+    wchar_t* end = nullptr;
+    float v = (float)wcstod(buf, &end);
+    // мусор в поле (в т.ч. запятая вместо точки) — не применяем, просто возвращаем текущее
+    bool valid = end != buf && (end == nullptr || *end == L'\0');
+    if (valid) {
+        switch (id) {
+        case ID_ED_SIZE:
+            g.size = std::clamp(v, MIN_SIZE, MAX_SIZE);
+            SendDlgItemMessageW(gPanel, ID_TB_SIZE, TBM_SETPOS, TRUE, PxToTb(g.size));
+            break;
+        case ID_ED_TH:
+            g.thickness = std::clamp(v, MIN_TH, MAX_TH);
+            SendDlgItemMessageW(gPanel, ID_TB_TH, TBM_SETPOS, TRUE, PxToTb(g.thickness));
+            break;
+        case ID_ED_GAP:
+            g.gap = std::clamp(v, MIN_GAP, MAX_GAP);
+            SendDlgItemMessageW(gPanel, ID_TB_GAP, TBM_SETPOS, TRUE, PxToTb(g.gap));
+            break;
+        case ID_ED_OP:
+            g.opacity = std::clamp((int)v, 0, 100);
+            SendDlgItemMessageW(gPanel, ID_TB_OP, TBM_SETPOS, TRUE, g.opacity);
+            break;
+        case ID_ED_OT:
+            g.othickness = std::clamp(v, MIN_OT, MAX_OT);
+            SendDlgItemMessageW(gPanel, ID_TB_OT, TBM_SETPOS, TRUE, PxToTb(g.othickness));
+            break;
+        case ID_ED_X: g.offX = std::clamp(v, MIN_OFF, MAX_OFF); break;
+        case ID_ED_Y: g.offY = std::clamp(v, MIN_OFF, MAX_OFF); break;
+        default: return;
+        }
+    }
     switch (id) {
-    case ID_ED_SIZE: g.size = out = std::clamp(v, 4, 200);
-        SendDlgItemMessageW(gPanel, ID_TB_SIZE, TBM_SETPOS, TRUE, g.size); break;
-    case ID_ED_TH: g.thickness = out = std::clamp(v, 1, 20);
-        SendDlgItemMessageW(gPanel, ID_TB_TH, TBM_SETPOS, TRUE, g.thickness); break;
-    case ID_ED_GAP: g.gap = out = std::clamp(v, 0, 100);
-        SendDlgItemMessageW(gPanel, ID_TB_GAP, TBM_SETPOS, TRUE, g.gap); break;
-    case ID_ED_OP: g.opacity = out = std::clamp(v, 10, 100);
-        SendDlgItemMessageW(gPanel, ID_TB_OP, TBM_SETPOS, TRUE, g.opacity); break;
-    case ID_ED_X: g.offX = out = std::clamp(v, -2000, 2000); break;
-    case ID_ED_Y: g.offY = out = std::clamp(v, -2000, 2000); break;
+    case ID_ED_SIZE: SetEditFloat(id, g.size); break;
+    case ID_ED_TH: SetEditFloat(id, g.thickness); break;
+    case ID_ED_GAP: SetEditFloat(id, g.gap); break;
+    case ID_ED_OP: SetDlgItemInt(gPanel, id, g.opacity, TRUE); break;
+    case ID_ED_OT: SetEditFloat(id, g.othickness); break;
+    case ID_ED_X: SetEditFloat(id, g.offX); break;
+    case ID_ED_Y: SetEditFloat(id, g.offY); break;
     default: return;
     }
-    SetDlgItemInt(gPanel, id, out, TRUE);
-    Changed();
+    if (valid) Changed();
 }
 
 static void AddPng() {
@@ -466,11 +533,11 @@ static LRESULT CALLBACK PanelProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         HWND tb = (HWND)l;
         int v = (int)SendMessageW(tb, TBM_GETPOS, 0, 0);
         switch (GetDlgCtrlID(tb)) {
-        case ID_TB_SIZE: g.size = v; SetDlgItemInt(h, ID_ED_SIZE, v, TRUE); break;
-        case ID_TB_TH: g.thickness = v; SetDlgItemInt(h, ID_ED_TH, v, TRUE); break;
-        case ID_TB_GAP: g.gap = v; SetDlgItemInt(h, ID_ED_GAP, v, TRUE); break;
+        case ID_TB_SIZE: g.size = v / 10.0f; SetEditFloat(ID_ED_SIZE, g.size); break;
+        case ID_TB_TH: g.thickness = v / 10.0f; SetEditFloat(ID_ED_TH, g.thickness); break;
+        case ID_TB_GAP: g.gap = v / 10.0f; SetEditFloat(ID_ED_GAP, g.gap); break;
         case ID_TB_OP: g.opacity = v; SetDlgItemInt(h, ID_ED_OP, v, TRUE); break;
-        case ID_TB_OT: g.othickness = v; break;
+        case ID_TB_OT: g.othickness = v / 10.0f; SetEditFloat(ID_ED_OT, g.othickness); break;
         default: return 0;
         }
         Changed();
@@ -507,10 +574,10 @@ static LRESULT CALLBACK PanelProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         } else if (id == ID_CHK_OUT) {
             g.outline = Button_GetCheck(GetDlgItem(h, ID_CHK_OUT)) == BST_CHECKED;
             Changed();
-        } else if (id == ID_XM) { g.offX = std::max(g.offX - 1, -2000); SetDlgItemInt(h, ID_ED_X, g.offX, TRUE); Changed(); }
-        else if (id == ID_XP) { g.offX = std::min(g.offX + 1, 2000); SetDlgItemInt(h, ID_ED_X, g.offX, TRUE); Changed(); }
-        else if (id == ID_YM) { g.offY = std::max(g.offY - 1, -2000); SetDlgItemInt(h, ID_ED_Y, g.offY, TRUE); Changed(); }
-        else if (id == ID_YP) { g.offY = std::min(g.offY + 1, 2000); SetDlgItemInt(h, ID_ED_Y, g.offY, TRUE); Changed(); }
+        } else if (id == ID_XM) { g.offX = std::max(g.offX - 0.1f, MIN_OFF); SetEditFloat(ID_ED_X, g.offX); Changed(); }
+        else if (id == ID_XP) { g.offX = std::min(g.offX + 0.1f, MAX_OFF); SetEditFloat(ID_ED_X, g.offX); Changed(); }
+        else if (id == ID_YM) { g.offY = std::max(g.offY - 0.1f, MIN_OFF); SetEditFloat(ID_ED_Y, g.offY); Changed(); }
+        else if (id == ID_YP) { g.offY = std::min(g.offY + 0.1f, MAX_OFF); SetEditFloat(ID_ED_Y, g.offY); Changed(); }
         else if (id == ID_PNG) {
             AddPng();
         } else if (id == ID_RESET) {
@@ -572,7 +639,7 @@ int APIENTRY wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int) {
     gFont = (HFONT)GetStockObject(DEFAULT_GUI_FONT);
     gPanel = CreateWindowW(L"CrossPanel", L"Настройки прицела",
                            WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU, CW_USEDEFAULT, CW_USEDEFAULT,
-                           340, 505, nullptr, nullptr, hInst, nullptr);
+                           356, 505, nullptr, nullptr, hInst, nullptr);
     ShowWindow(gPanel, SW_SHOW);
     UpdateWindow(gPanel);
 
