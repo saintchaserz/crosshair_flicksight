@@ -1,0 +1,3 @@
+// Ресурсы flicksight. @FLICK_ICON@ подставляется configure_file (CMake)
+// или строкой замены при ручной сборке — нужен абсолютный путь к ico.
+1 ICON "@FLICK_ICON@"
