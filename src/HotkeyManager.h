@@ -1,25 +1,26 @@
 #pragma once
 
-#include <string>
 #include <windows.h>
+#include <string>
 
-#include "Localization.h"
+#include "Settings.h"
 
 namespace flicksight {
 
-enum HotkeyId {
-    kHotkeyCrosshair = 1, // Ctrl+Alt+G — показать/скрыть прицел
-    kHotkeyPanel,         // Ctrl+Alt+H — панель настроек
-    kHotkeyCenter         // Ctrl+Alt+C — сброс смещения в центр
-};
+inline constexpr int kHotkeyBaseId = 1;
+inline constexpr int kHotkeyCrosshair = kHotkeyBaseId + HotkeyToggleCrosshair;
+inline constexpr int kHotkeyPanel = kHotkeyBaseId + HotkeyTogglePanel;
+inline constexpr int kHotkeyCenter = kHotkeyBaseId + HotkeyCenterCrosshair;
 
-// Регистрация системных горячих клавиш (SRP).
+class Localization;
+
 class HotkeyManager {
 public:
-    // Регистрирует все горячие клавиши. При частичной неудаче возвращает false
-    // и формирует текст сообщения со списком незарегистрированных клавиш.
-    bool RegisterAll(HWND owner, const Localization& loc, std::wstring& errorMessage) const;
+    bool RegisterAll(HWND owner, const Settings& s, const Localization& loc,
+                     std::wstring& errorMessage) const;
     void UnregisterAll(HWND owner) const;
 };
+
+std::wstring HotkeyToString(int mod, int vk);
 
 } // namespace flicksight

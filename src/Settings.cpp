@@ -1,44 +1,56 @@
 #include "Settings.h"
-
+#include "CrosshairPresetCatalog.h"
+#include "HotkeyCatalog.h"
 #include <algorithm>
+#include <cmath>
 
 namespace flicksight {
 
+Settings::Settings() {
+    const auto* descriptors = GetHotkeyDescriptors();
+    for (size_t i = 0; i < HotkeyDescriptorCount(); ++i) {
+        const auto& descriptor = descriptors[i];
+        hotkeys[descriptor.action] = {descriptor.defaultVk, descriptor.defaultModifiers};
+    }
+}
+
 void Settings::Reset() {
-    preset = 0;
-    color = Gdiplus::Color(0, 255, 255, 255);
-    size = 3.0f;
-    thickness = 1.0f;
-    gap = 1.0f;
-    opacity = 100;
-    outline = true;
-    outlineThickness = 1.2f;
-    outlineColor = Gdiplus::Color(0, 0, 0, 0);
-    offsetX = 0.0f;
-    offsetY = 0.0f;
-    pngPath.clear();
-    holdHide = true;
-    holdHideKey = VK_RBUTTON;
-    holdHideDelayMs = 150;
-    appBind = false;
-    appTarget.clear();
-    winStart = false;
+    const Settings defaults;
+    *this = defaults;
 }
 
 void Settings::ClampAll() {
-    preset = std::clamp(preset, 0, 5);
-    size = std::clamp(size, kMinSize, kMaxSize);
-    thickness = std::clamp(thickness, kMinThickness, kMaxThickness);
-    gap = std::clamp(gap, kMinGap, kMaxGap);
+    const auto finiteOr = [](float value, float fallback) {
+        return std::isfinite(value) ? value : fallback;
+    };
+    if (!FindCrosshairPreset(preset)) preset = 0;
+    size = std::clamp(finiteOr(size, 3.0f), kMinSize, kMaxSize);
+    thickness = std::clamp(finiteOr(thickness, 1.0f), kMinThickness, kMaxThickness);
+    gap = std::clamp(finiteOr(gap, 1.0f), kMinGap, kMaxGap);
+    outlineThickness = std::clamp(finiteOr(outlineThickness, 1.2f), kMinOutlineThickness, kMaxOutlineThickness);
+    offsetX = std::clamp(finiteOr(offsetX, 0.0f), kMinOffset, kMaxOffset);
+    offsetY = std::clamp(finiteOr(offsetY, 0.0f), kMinOffset, kMaxOffset);
     opacity = std::clamp(opacity, 0, 100);
-    outlineThickness = std::clamp(outlineThickness, kMinOutlineThickness, kMaxOutlineThickness);
-    offsetX = std::clamp(offsetX, kMinOffset, kMaxOffset);
-    offsetY = std::clamp(offsetY, kMinOffset, kMaxOffset);
     if (holdHideKey < 1 || holdHideKey > 254) holdHideKey = VK_RBUTTON;
     holdHideDelayMs = std::clamp(holdHideDelayMs, 0, 2000);
-    // храним только базовое имя: отрезаем всё до последнего '\' или '/'
-    if (const auto p = appTarget.find_last_of(L"\\/"); p != std::wstring::npos)
-        appTarget = appTarget.substr(p + 1);
+
+    const Settings defaults;
+    for (size_t i = 0; i < HotkeyActionCount; ++i) {
+        auto& hotkey = hotkeys[i];
+        if (hotkey.vk < 1 || hotkey.vk > 254) hotkey.vk = defaults.hotkeys[i].vk;
+        hotkey.modifiers &= MOD_ALT | MOD_CONTROL | MOD_SHIFT | MOD_WIN;
+        if (hotkey.modifiers == 0) hotkey.modifiers = defaults.hotkeys[i].modifiers;
+    }
+    bool duplicates = false;
+    for (size_t i = 0; i < HotkeyActionCount && !duplicates; ++i) {
+        for (size_t j = i + 1; j < HotkeyActionCount; ++j) {
+            if (hotkeys[i].vk == hotkeys[j].vk && hotkeys[i].modifiers == hotkeys[j].modifiers) {
+                duplicates = true;
+                break;
+            }
+        }
+    }
+    if (duplicates) hotkeys = defaults.hotkeys;
 }
 
 } // namespace flicksight

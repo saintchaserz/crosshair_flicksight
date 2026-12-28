@@ -14,7 +14,7 @@ struct UiTheme {
     static constexpr COLORREF kLine = RGB(0xC3, 0xC3, 0xC3);
     static constexpr int kRadius = 0;
 
-    void Create(HINSTANCE inst); // шрифты Segoe UI / Consolas, кисть фона, иконки
+    bool Create(HINSTANCE inst); // шрифты, кисть и иконки; false при ошибке
     void Destroy();
 
     HFONT fontUI = nullptr;   // Segoe UI — текст

@@ -1,10 +1,14 @@
 #pragma once
 
+#include "IStartupManager.h"
+
 namespace flicksight {
 
-// Автозапуск текущего exe в HKCU\Software\Microsoft\Windows\CurrentVersion\Run.
-// Возвращает false только при реальной ошибке (не открылся ключ, не записалось
-// или не удалилось значение); отсутствие значения при выключении — не ошибка.
-bool SetWindowsStartup(bool enabled);
+// Реализация автозапуска Windows; высокоуровневые классы зависят от IStartupManager.
+class WindowsStartupManager final : public IStartupManager {
+public:
+    bool IsEnabled() const override;
+    bool SetEnabled(bool enabled) override;
+};
 
 } // namespace flicksight

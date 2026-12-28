@@ -1,27 +1,21 @@
 #pragma once
 
+#include "ISettingsStore.h"
 #include <string>
-
-#include "Localization.h"
-#include "Settings.h"
 
 namespace flicksight {
 
-// Сохранение/загрузка конфигурации в crosshair.ini (SRP: только INI I/O;
-// замена формата хранения не затронет остальной код — DIP).
-class IniSettingsStore {
+class IniSettingsStore final : public ISettingsStore {
 public:
-    IniSettingsStore(); // строит путь к ini
+    IniSettingsStore();
 
-    const std::wstring& Path() const { return path_; }
-    bool Exists() const;
-
-    void Load(Settings& settings, Localization& loc) const;
-    void Save(const Settings& settings, const Localization& loc) const;
+    const std::wstring& Path() const override { return path_; }
+    bool Exists() const override;
+    void Load(Settings& settings, Localization& loc) const override;
+    bool Save(const Settings& settings, const Localization& loc) const override;
 
 private:
     static std::wstring BuildPath();
-
     std::wstring path_;
 };
 

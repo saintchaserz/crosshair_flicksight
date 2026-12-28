@@ -4,7 +4,7 @@
 
 namespace flicksight {
 
-void UiTheme::Create(HINSTANCE inst) {
+bool UiTheme::Create(HINSTANCE inst) {
     // шрифты дизайна: Segoe UI для текста, Consolas для техно-лейблов
     fontUI = CreateFontW(-12, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
                          OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
@@ -20,6 +20,8 @@ void UiTheme::Create(HINSTANCE inst) {
     iconTray = (HICON)LoadImageW(inst, MAKEINTRESOURCEW(IDI_FLICK), IMAGE_ICON,
                                  GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON),
                                  LR_DEFAULTCOLOR);
+
+    return fontUI && fontMono && fontHead && bgBrush && iconApp && iconTray;
 }
 
 void UiTheme::Destroy() {
@@ -27,8 +29,9 @@ void UiTheme::Destroy() {
     DeleteObject(fontMono);
     DeleteObject(fontHead);
     DeleteObject(bgBrush);
-    DestroyIcon(iconApp);
-    DestroyIcon(iconTray);
+    // iconApp — разделяемая иконка из LoadIconW: НЕ уничтожаем,
+    // она освобождается вместе с выгрузкой модуля.
+    DestroyIcon(iconTray); // LoadImageW без LR_SHARED — наша копия, освобождаем сами
 }
 
 } // namespace flicksight

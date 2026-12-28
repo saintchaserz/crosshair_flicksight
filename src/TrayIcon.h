@@ -10,9 +10,9 @@ class TrayIcon {
 public:
     void SetTarget(HWND messageWindow, HICON icon);
 
-    void Add(const wchar_t* tip);
+    bool Add(const wchar_t* tip);
     void Remove();
-    void UpdateTip(const wchar_t* tip);
+    bool UpdateTip(const wchar_t* tip);
 
 private:
     static constexpr unsigned kId = 1;

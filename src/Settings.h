@@ -1,44 +1,57 @@
 #pragma once
 
-#include <windows.h> // должен идти раньше gdiplus.h
-#include <objidl.h>  // IStream для gdiplus.h (WIN32_LEAN_AND_MEAN исключает COM-заголовки)
+#include <windows.h>
+#include <objidl.h>
 #include <gdiplus.h>
+#include <array>
 #include <string>
 
 namespace flicksight {
 
-// допустимые диапазоны значений (шаг 0.1 px)
 inline constexpr float kMinSize = 0.5f, kMaxSize = 200.0f;
 inline constexpr float kMinThickness = 0.1f, kMaxThickness = 20.0f;
 inline constexpr float kMinGap = 0.0f, kMaxGap = 100.0f;
 inline constexpr float kMinOutlineThickness = 0.1f, kMaxOutlineThickness = 20.0f;
 inline constexpr float kMinOffset = -2000.0f, kMaxOffset = 2000.0f;
 
-// слайдеры хранят десятые доли пикселя (int), поля ввода показывают px
-inline int PxToTb(float px) { return (int)(px * 10.0f + 0.5f); }
+inline int PxToTb(float px) { return static_cast<int>(px * 10.0f + 0.5f); }
 
-// Данные конфигурации прицела (SRP: только состояние и его валидация).
+enum HotkeyAction : size_t {
+    HotkeyToggleCrosshair = 0,
+    HotkeyTogglePanel,
+    HotkeyCenterCrosshair,
+    HotkeyActionCount
+};
+
+struct HotkeyBinding {
+    int vk = 0;
+    int modifiers = 0;
+};
+
 struct Settings {
-    int preset = 0; // 0 точка, 1 крест, 2 точка+крест, 3 шеврон вверх, 4 раздвоенный шеврон
+    int preset = 0;
     Gdiplus::Color color{0, 255, 255, 255};
-    float size = 3.0f;             // px
-    float thickness = 1.0f;        // px
-    float gap = 1.0f;              // px
-    int opacity = 100;             // %
+    float size = 3.0f;
+    float thickness = 1.0f;
+    float gap = 1.0f;
+    int opacity = 100;
     bool outline = true;
-    float outlineThickness = 1.2f; // px
-    Gdiplus::Color outlineColor{0, 0, 0, 0};
-    float offsetX = 0.0f, offsetY = 0.0f; // px
+    float outlineThickness = 1.2f;
+    Gdiplus::Color outlineColor{255, 0, 0, 0};
+    float offsetX = 0.0f, offsetY = 0.0f;
     std::wstring pngPath;
-    bool holdHide = true;         // скрывать прицел, пока зажата кнопка holdHideKey
-    int holdHideKey = VK_RBUTTON; // vk-код: VK_LBUTTON..VK_XBUTTON2 или клавиша
-    int holdHideDelayMs = 150;    // задержка перед скрытием, 0..2000 мс (0 — мгновенно)
-    bool appBind = false;   // показывать прицел только пока запущено целевое приложение
-    std::wstring appTarget; // базовое имя файла, например game.exe (пусто — не выбрано)
-    bool winStart = false;  // автозапуск с Windows (HKCU Run)
+    bool holdHide = false;
+    int holdHideKey = VK_RBUTTON;
+    int holdHideDelayMs = 150;
+    bool appBind = false;
+    std::wstring appTarget;
+    bool winStart = false;
+    std::array<HotkeyBinding, HotkeyActionCount> hotkeys{};
 
-    void Reset();    // значения по умолчанию
-    void ClampAll(); // приведение (например, загруженных) значений к допустимым диапазонам
+    Settings();
+
+    void Reset();
+    void ClampAll();
 };
 
 } // namespace flicksight

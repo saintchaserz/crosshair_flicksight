@@ -16,7 +16,29 @@ namespace flicksight {
 class HoldHideHook {
 public:
     using HeldChangedHandler = std::function<void(bool held)>;
+    void SyncPhysicalState() {
+        if (!enabled_ || vk_ == 0)
+            return;
 
+        // Сверяем конкретные стороны модификаторов с физическим состоянием.
+        // Метод вызывается из таймера, а не изнутри LL-hook callback.
+        rawKeyDown_[VK_LSHIFT] =
+            (GetAsyncKeyState(VK_LSHIFT) & 0x8000) != 0;
+        rawKeyDown_[VK_RSHIFT] =
+            (GetAsyncKeyState(VK_RSHIFT) & 0x8000) != 0;
+
+        rawKeyDown_[VK_LCONTROL] =
+            (GetAsyncKeyState(VK_LCONTROL) & 0x8000) != 0;
+        rawKeyDown_[VK_RCONTROL] =
+            (GetAsyncKeyState(VK_RCONTROL) & 0x8000) != 0;
+
+        rawKeyDown_[VK_LMENU] =
+            (GetAsyncKeyState(VK_LMENU) & 0x8000) != 0;
+        rawKeyDown_[VK_RMENU] =
+            (GetAsyncKeyState(VK_RMENU) & 0x8000) != 0;
+
+        SetHeld((GetAsyncKeyState(vk_) & 0x8000) != 0);
+    }
     HoldHideHook() = default;
     ~HoldHideHook() { Uninstall(); }
     HoldHideHook(const HoldHideHook&) = delete;
@@ -48,6 +70,9 @@ private:
     void SetHeld(bool held);
 
     int vk_ = VK_RBUTTON;
+    // Состояние конкретных виртуальных кодов из KBDLLHOOKSTRUCT::vkCode,
+    // без сведения левых/правых модификаторов в один общий код.
+    bool rawKeyDown_[256] = {};
     bool enabled_ = false;
     bool held_ = false;
     HHOOK mouseHook_ = nullptr;
